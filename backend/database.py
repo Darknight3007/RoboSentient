@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+DATA_DIR = Path(os.getenv("ROBOSENTINEL_DATA_DIR", str(Path(__file__).resolve().parent / "data"))).expanduser()
 REPORTS_DIR = DATA_DIR / "reports"
 DB_PATH = DATA_DIR / "robosentinel.db"
 
