@@ -11,6 +11,7 @@ import type {
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 function apiUrl(path: string): string {
+  if (/^https?:\\/\\//i.test(path)) return path;
   return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
@@ -124,12 +125,14 @@ export const apiClient = {
       method: 'POST',
     }),
 
-  generateReport: (source: 'analysis' | 'live', analysis_id?: string) =>
-    requestJson<{ report: ReportMeta; download_url: string }>('/api/reports/generate', {
+  generateReport: async (source: 'analysis' | 'live', analysis_id?: string) => {
+    const result = await requestJson<{ report: ReportMeta; download_url: string }>('/api/reports/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ source, analysis_id }),
-    }),
+    });
+    return { ...result, download_url: apiUrl(result.download_url) };
+  },
 
   listReports: () => requestJson<{ items: ReportMeta[] }>('/api/reports'),
 
@@ -153,7 +156,7 @@ export const apiClient = {
 
 export function triggerFileDownload(url: string, filename?: string): void {
   const link = document.createElement('a');
-  link.href = url;
+  link.href = apiUrl(url);
   if (filename) {
     link.download = filename;
   }
