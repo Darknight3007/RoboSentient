@@ -12,7 +12,7 @@ import {
   Thermometer,
   Zap,
 } from 'lucide-react';
-import { apiClient, triggerFileDownload } from '../api/client';
+import { apiClient, triggerFileDownload, websocketUrl } from '../api/client';
 import type { AnalysisRecord, LiveState } from '../types/telemetry';
 import { DiagnosisPanel } from './DiagnosisPanel';
 import { PlotlySensorCharts } from './PlotlySensorCharts';
@@ -37,8 +37,7 @@ export const LiveMonitoring: React.FC<LiveMonitoringProps> = ({
 
   useEffect(() => {
     // Connect WebSocket for smooth 1Hz telemetry push with fallback polling
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/live`;
+    const wsUrl = websocketUrl('/ws/live');
 
     let fallbackTimer: number | undefined;
     try {
