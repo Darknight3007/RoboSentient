@@ -11,7 +11,7 @@ import type {
 const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 function apiUrl(path: string): string {
-  if (/^https?:\\/\\//i.test(path)) return path;
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
   return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
