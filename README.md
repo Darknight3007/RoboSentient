@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ROBO SENTINEL // Industrial Predictive Maintenance OS
 
 **RoboSentinel** is a full-stack AI-powered robotic maintenance intelligence platform built for industrial robot telemetry analysis, anomaly detection, real-time digital twin monitoring, grounded root-cause diagnosis, and engineering PDF reporting.
@@ -45,3 +46,7 @@ npm run build
 4. **Maintenance History (`LOG-04`)**: Persistent SQLite archive of all CSV analyses, live snapshots, and fault incidents with one-click inspection and PDF export.
 5. **Reports (`RPT-05`)**: Engineering PDF report archive and download manager.
 6. **Settings (`CFG-06`)**: Configure unit ID (`RB-001`), AI diagnosis engine (`deterministic`, `ollama`, `gemini`), and sensor warning/critical thresholds.
+=======
+# RoboSentient
+Robosentient - A Tool for the Populus of future  
+>>>>>>> 65b9f2040e8b8ab0ea4554dd052d2c7a2a7d5223
