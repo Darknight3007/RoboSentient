@@ -7,8 +7,28 @@ import type {
   ReportMeta,
 } from '../types/telemetry';
 
-async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, options);
+/** Set VITE_API_URL to the deployed FastAPI origin in production. Leave it empty for Vite's local /api proxy. */
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+export function websocketUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  if (!API_BASE_URL) {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}${normalizedPath}`;
+  }
+  const url = new URL(API_BASE_URL);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.pathname = normalizedPath;
+  url.search = '';
+  return url.toString();
+}
+
+async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(apiUrl(path), options);
   if (!res.ok) {
     let errMsg = `HTTP ${res.status}`;
     try {
@@ -34,7 +54,7 @@ export const apiClient = {
 
   getOverview: () => requestJson<OverviewSummary>('/api/overview'),
 
-  getSampleCsvUrl: () => '/api/sample-csv',
+  getSampleCsvUrl: () => apiUrl('/api/sample-csv'),
 
   uploadCsvWithProgress: (
     file: File,
@@ -42,7 +62,7 @@ export const apiClient = {
   ): Promise<AnalysisRecord> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/analyze/csv');
+      xhr.open('POST', apiUrl('/api/analyze/csv'));
 
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) {
