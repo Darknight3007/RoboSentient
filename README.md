@@ -129,6 +129,31 @@ Once packages are installed, you can use these shortcuts:
 
 ---
 
+## ☁️ Production Deployment (Vercel + Render)
+
+The frontend and API are separate deployments. The Vite development proxy only works locally, so the deployed frontend must be told where the FastAPI service lives.
+
+### Vercel (frontend)
+
+1. Import this repository into Vercel and keep the project root as the repository root.
+2. Use `npm run build` as the build command and `dist` as the output directory.
+3. Add the environment variable `VITE_API_URL` with the public HTTPS origin of your Render API service, for example `https://your-service-name.onrender.com` (do not add `/api`).
+4. Redeploy after saving the environment variable.
+
+### Render (backend)
+
+1. Create a Python web service for this repository.
+2. Use `pip install -r requirements.txt` as the build command.
+3. Use `uvicorn backend.main:app --host 0.0.0.0 --port $PORT` as the start command.
+4. If you use Gemini, add `GEMINI_API_KEY` as a Render secret environment variable.
+5. For persistent analysis history and generated PDFs across deploys/restarts, attach a Render persistent disk mounted at `/var/data` and set `ROBOSENTINEL_DATA_DIR=/var/data/robosentinel`. The app stores its SQLite database and generated PDFs in that directory. Without a persistent disk, ephemeral service storage can be lost on redeploy.
+
+The backend currently allows cross-origin requests without browser credentials. If you later add cookie-based authentication, replace the wildcard CORS policy with an explicit allowlist of your Vercel origins.
+
+### Local development
+
+Leave `VITE_API_URL` unset locally. Vite will continue proxying `/api` and `/ws` to `http://127.0.0.1:8000`.
+
 ## 🖥️ Application Tour & Module Guide
 
 ### 1. Overview Dashboard (`SYS-01`)

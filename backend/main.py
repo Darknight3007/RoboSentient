@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -84,12 +85,23 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="RoboSentinel API", version="2.4.0", lifespan=lifespan)
 
+_default_origins = [
+    "https://robo-sentient.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", ",".join(_default_origins)).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -112,6 +124,17 @@ class SettingsUpdateRequest(BaseModel):
     gemini_api_key: Optional[str] = None
     clear_gemini_key: Optional[bool] = False
     thresholds: Optional[Dict[str, Any]] = None
+
+
+@app.get("/")
+def root() -> Dict[str, str]:
+    """Small landing response for platform health checks."""
+    return {
+        "service": "RoboSentinel API",
+        "status": "online",
+        "docs": "/docs",
+        "health": "/api/health",
+    }
 
 
 @app.get("/api/health")
