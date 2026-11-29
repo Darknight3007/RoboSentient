@@ -146,7 +146,7 @@ The frontend and API are separate deployments. The Vite development proxy only w
 2. Use `pip install -r requirements.txt` as the build command.
 3. Use `uvicorn backend.main:app --host 0.0.0.0 --port $PORT` as the start command.
 4. If you use Gemini, add `GEMINI_API_KEY` as a Render secret environment variable.
-5. For persistent analysis history and generated PDFs across deploys/restarts, attach a persistent disk and configure the service's data directory accordingly. The current SQLite database and report files are stored under `backend/data`; ephemeral service storage can be lost on redeploy.
+5. For persistent analysis history and generated PDFs across deploys/restarts, attach a Render persistent disk mounted at `/var/data` and set `ROBOSENTINEL_DATA_DIR=/var/data/robosentinel`. The app stores its SQLite database and generated PDFs in that directory. Without a persistent disk, ephemeral service storage can be lost on redeploy.
 
 The backend currently allows cross-origin requests without browser credentials. If you later add cookie-based authentication, replace the wildcard CORS policy with an explicit allowlist of your Vercel origins.
 
