@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
@@ -32,7 +33,8 @@ from .report_generator import generate_pdf_report
 from .sample_data import generate_sample_telemetry_csv
 from .simulator import simulator
 
-MAX_CSV_BYTES = 25 * 1024 * 1024  # 25 MB limit
+logger = logging.getLogger("robosentinel")
+MAX_CSV_BYTES = 25 * 1024 * 1024
 
 
 class ConnectionManager:
@@ -49,7 +51,7 @@ class ConnectionManager:
 
     async def broadcast(self, payload: Dict[str, Any]) -> None:
         stale: List[WebSocket] = []
-        for ws in self.active:
+        for ws in list(self.active):
             try:
                 await ws.send_json(payload)
             except Exception:
@@ -65,8 +67,13 @@ async def _simulation_loop() -> None:
     while True:
         await asyncio.sleep(1.0)
         if simulator.running:
-            state = simulator.step()
-            await ws_manager.broadcast(state)
+            try:
+                state = simulator.step()
+                await ws_manager.broadcast(state)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Simulation tick failed")
 
 
 @asynccontextmanager
@@ -112,7 +119,7 @@ class LiveControlRequest(BaseModel):
 
 class ReportGenerateRequest(BaseModel):
     analysis_id: Optional[str] = None
-    source: str = "analysis"  # "analysis" | "live"
+    source: str = "analysis"
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -128,7 +135,6 @@ class SettingsUpdateRequest(BaseModel):
 
 @app.get("/")
 def root() -> Dict[str, str]:
-    """Small landing response for platform health checks."""
     return {
         "service": "RoboSentinel API",
         "status": "online",
@@ -141,7 +147,7 @@ def root() -> Dict[str, str]:
 def health_check() -> Dict[str, Any]:
     return {
         "status": "ONLINE",
-        "system": "RoboSentinel Predictive Maintenance OS",
+        "system": "RoboSentinel Predictive Maintenance Console",
         "timestamp": utc_now_iso(),
         "live_running": simulator.running,
     }
@@ -179,25 +185,34 @@ def api_sample_csv() -> Response:
 async def api_analyze_csv(file: UploadFile = File(...)) -> Dict[str, Any]:
     filename = Path(file.filename or "telemetry.csv").name
     if not filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Invalid file extension. Only .csv telemetry files are accepted.")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid file extension. Only .csv telemetry files are accepted.",
+        )
 
     raw = await file.read(MAX_CSV_BYTES + 1)
     if len(raw) > MAX_CSV_BYTES:
-        raise HTTPException(status_code=413, detail="Uploaded CSV exceeds maximum allowed size of 25 MB.")
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded CSV exceeds maximum allowed size of 25 MB.",
+        )
 
     try:
-        analysis = analyze_csv_bytes(raw_bytes=raw, filename=filename)
+        analysis = await asyncio.to_thread(analyze_csv_bytes, raw_bytes=raw, filename=filename)
     except TelemetryValidationError as exc:
         raise HTTPException(status_code=422, detail={"message": exc.message, **exc.details}) from exc
 
-    diagnosis = generate_diagnosis(analysis)
+    diagnosis = await asyncio.to_thread(generate_diagnosis, analysis)
     analysis["ai_diagnosis"] = diagnosis
-    save_analysis(analysis)
+    await asyncio.to_thread(save_analysis, analysis)
     return analysis
 
 
 @app.get("/api/analyses")
-def api_list_analyses(limit: int = 50, source_type: Optional[str] = None) -> Dict[str, Any]:
+def api_list_analyses(
+    limit: int = Query(default=50, ge=1, le=500),
+    source_type: Optional[str] = None,
+) -> Dict[str, Any]:
     return {"items": list_analyses(limit=limit, source_type=source_type)}
 
 
@@ -280,7 +295,10 @@ def api_generate_report(req: ReportGenerateRequest) -> Dict[str, Any]:
         save_analysis(analysis)
     else:
         if not req.analysis_id:
-            raise HTTPException(status_code=400, detail="analysis_id is required when source='analysis'.")
+            raise HTTPException(
+                status_code=400,
+                detail="analysis_id is required when source='analysis'.",
+            )
         analysis = get_analysis(req.analysis_id)
         if not analysis:
             raise HTTPException(status_code=404, detail="Analysis record not found.")

@@ -35,6 +35,15 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
 
   useEffect(() => {
     const el = containerRef.current;
+    return () => {
+      if (el) {
+        Plotly.purge(el);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
     if (!el) return;
 
     const anomX: string[] = [];
@@ -57,7 +66,7 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
         type: 'scatter',
         mode: 'lines',
         name: title,
-        line: { color, width: 1.8 },
+        line: { color, width: 1.75 },
         hovertemplate: `%{y:.2f} ${unit}<br>%{x}<extra></extra>`,
       },
     ];
@@ -70,14 +79,13 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
         type: 'scatter',
         mode: 'markers',
         name: 'Abnormal',
-        marker: { color: '#FF4545', size: 5.5, symbol: 'circle' },
+        marker: { color: '#EF4444', size: 5.5, symbol: 'circle' },
         hovertemplate: '%{text}<br>%{x}<extra></extra>',
       });
     }
 
     const shapes: Array<Record<string, unknown>> = [];
 
-    // Highlight abnormal intervals directly on chart
     if (abnormalIntervals && abnormalIntervals.length > 0) {
       for (const iv of abnormalIntervals) {
         shapes.push({
@@ -88,9 +96,15 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
           x1: iv.end_time,
           y0: 0,
           y1: 1,
-          fillcolor: iv.severity === 'CRITICAL' ? 'rgba(255, 69, 69, 0.16)' : 'rgba(255, 176, 32, 0.13)',
+          fillcolor:
+            iv.severity === 'CRITICAL'
+              ? 'rgba(239, 68, 68, 0.14)'
+              : 'rgba(245, 158, 11, 0.12)',
           line: {
-            color: iv.severity === 'CRITICAL' ? 'rgba(255, 69, 69, 0.45)' : 'rgba(255, 176, 32, 0.4)',
+            color:
+              iv.severity === 'CRITICAL'
+                ? 'rgba(239, 68, 68, 0.4)'
+                : 'rgba(245, 158, 11, 0.35)',
             width: 1,
           },
           layer: 'below',
@@ -112,40 +126,40 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
       });
     };
 
-    addHLine(warnHigh, '#FFB020');
-    addHLine(critHigh, '#FF4545');
-    addHLine(warnLow, '#FFB020');
-    addHLine(critLow, '#FF4545');
+    addHLine(warnHigh, '#F59E0B');
+    addHLine(critHigh, '#EF4444');
+    addHLine(warnLow, '#F59E0B');
+    addHLine(critLow, '#EF4444');
 
     const layout: Record<string, unknown> = {
       height,
       margin: { l: 48, r: 16, t: 10, b: 32 },
-      paper_bgcolor: '#0D131A',
-      plot_bgcolor: '#090D12',
-      font: { family: 'JetBrains Mono, monospace', size: 10, color: '#8FA4B8' },
+      paper_bgcolor: '#13151A',
+      plot_bgcolor: '#0C0D10',
+      font: { family: 'JetBrains Mono, monospace', size: 10, color: '#8B95A5' },
       showlegend: false,
       xaxis: {
-        gridcolor: '#18232D',
+        gridcolor: '#1E222B',
         zeroline: false,
         tickfont: { size: 9 },
       },
       yaxis: {
-        gridcolor: '#18232D',
+        gridcolor: '#1E222B',
         zeroline: false,
-        title: { text: unit, font: { size: 10, color: '#6B8096' } },
+        title: { text: unit, font: { size: 10, color: '#647082' } },
       },
       shapes,
       hovermode: 'x unified',
       hoverlabel: {
-        bgcolor: '#111820',
-        bordercolor: '#00D9FF',
-        font: { family: 'JetBrains Mono, monospace', size: 11, color: '#E6EDF5' },
+        bgcolor: '#191C23',
+        bordercolor: '#343A48',
+        font: { family: 'JetBrains Mono, monospace', size: 11, color: '#E4E7EC' },
       },
     };
 
     Plotly.react(el, traces, layout, {
       responsive: true,
-      displayModeBar: true,
+      displayModeBar: 'hover',
       displaylogo: false,
       modeBarButtonsToRemove: ['lasso2d', 'select2d', 'autoScale2d'],
     });
@@ -160,23 +174,40 @@ const SinglePlotlyChart: React.FC<SingleSensorChartProps> = ({
     return () => {
       ro.disconnect();
     };
-  }, [title, unit, timestamps, values, severities, color, warnHigh, critHigh, warnLow, critLow, abnormalIntervals, height]);
+  }, [
+    title,
+    unit,
+    timestamps,
+    values,
+    severities,
+    color,
+    warnHigh,
+    critHigh,
+    warnLow,
+    critLow,
+    abnormalIntervals,
+    height,
+  ]);
 
   return (
-    <div className="hud-panel p-3">
+    <div className="hud-panel p-3.5">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2" style={{ backgroundColor: color }} />
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-white">
-            {title}
-          </span>
+          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+          <span className="text-xs font-semibold text-white">{title}</span>
         </div>
-        <div className="flex items-center gap-3 font-mono text-[10px] text-[#6B8096]">
+        <div className="flex items-center gap-3 font-mono text-[10px] text-[#647082]">
           {warnHigh !== undefined && warnHigh > 0 && (
-            <span className="text-[#FFB020]">WARN {warnHigh}{unit}</span>
+            <span className="text-[#F59E0B]">
+              Warn {warnHigh}
+              {unit}
+            </span>
           )}
           {critHigh !== undefined && critHigh > 0 && (
-            <span className="text-[#FF4545]">CRIT {critHigh}{unit}</span>
+            <span className="text-[#EF4444]">
+              Crit {critHigh}
+              {unit}
+            </span>
           )}
         </div>
       </div>
@@ -216,7 +247,7 @@ export const PlotlySensorCharts: React.FC<SensorChartGridProps> = ({
         timestamps={timestamps}
         values={temperature}
         severities={severities}
-        color="#00D9FF"
+        color="#38BDF8"
         warnHigh={thresholds.temperature?.warn_high}
         critHigh={thresholds.temperature?.crit_high}
         abnormalIntervals={abnormalIntervals}
@@ -228,7 +259,7 @@ export const PlotlySensorCharts: React.FC<SensorChartGridProps> = ({
         timestamps={timestamps}
         values={vibration}
         severities={severities}
-        color="#FFB020"
+        color="#F59E0B"
         warnHigh={thresholds.vibration?.warn_high}
         critHigh={thresholds.vibration?.crit_high}
         abnormalIntervals={abnormalIntervals}
@@ -240,7 +271,7 @@ export const PlotlySensorCharts: React.FC<SensorChartGridProps> = ({
         timestamps={timestamps}
         values={rpm}
         severities={severities}
-        color="#39FF88"
+        color="#22C55E"
         warnHigh={thresholds.rpm?.warn_high}
         critHigh={thresholds.rpm?.crit_high}
         warnLow={thresholds.rpm?.warn_low}

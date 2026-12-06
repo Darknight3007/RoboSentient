@@ -9,7 +9,6 @@ from .database import get_raw_settings, utc_now_iso
 
 
 def _build_grounding_payload(analysis: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract strictly verified, computed telemetry facts for LLM or deterministic diagnosis."""
     return {
         "robot_id": analysis["robot_id"],
         "source_type": analysis["source_type"],
@@ -60,7 +59,6 @@ def generate_deterministic_diagnosis(
     actions: List[Dict[str, str]] = []
     uncertainty: List[str] = []
 
-    # Evidence items strictly citing computed numbers
     evidence.append(
         f"Analyzed {analysis['total_readings']} telemetry samples over {dq['time_span_seconds']:.1f}s; "
         f"{analysis['abnormal_readings']} samples ({(100.0 * analysis['abnormal_readings'] / max(1, analysis['total_readings'])):.1f}%) flagged across {len(intervals)} abnormal interval(s)."
@@ -91,7 +89,6 @@ def generate_deterministic_diagnosis(
     curr_bad = curr["critical_breaches"] > 0 or curr["warning_breaches"] > 0
     rpm_bad = rpm["critical_breaches"] > 0 or rpm["warning_breaches"] > 0
 
-    # Cross-sensor physical root-cause correlation
     if vib_bad and (temp_bad or curr_bad):
         root_causes.append(
             {
@@ -132,9 +129,7 @@ def generate_deterministic_diagnosis(
             {
                 "title": "Excessive Mechanical Load / Gearbox Binding with Thermal Stress",
                 "likelihood": "HIGH",
-                "mechanism": "High armature/phase current paired with RPM sag ({min_rpm} RPM) and motor heating indicates mechanical overload, harmonic drive binding, or excessive payload torque.".format(
-                    min_rpm=rpm["min"]
-                ),
+                "mechanism": f"High armature/phase current paired with RPM sag ({rpm['min']} RPM) and motor heating indicates mechanical overload, harmonic drive binding, or excessive payload torque.",
                 "evidence": f"Current peaked at {curr['max']:.2f} A ({curr['critical_breaches']} critical, {curr['warning_breaches']} warning) while RPM dropped to {rpm['min']:.1f} RPM and temperature reached {temp['max']:.2f}°C.",
             }
         )
@@ -205,12 +200,11 @@ def generate_deterministic_diagnosis(
             {
                 "priority": "ROUTINE",
                 "action": "Maintain standard preventive lubrication and calibration schedule.",
-                "target_component": "All Subsystems (RB-001)",
+                "target_component": f"All Subsystems ({analysis['robot_id']})",
                 "rationale": "Telemetry confirms stable nominal performance.",
             }
         )
 
-    # Honest Confidence Calibration
     if rf.get("executed") and rf.get("accuracy") is not None:
         calibrated = True
         conf_level = f"CALIBRATED ({rf['accuracy'] * 100:.1f}% holdout accuracy)"
@@ -233,7 +227,9 @@ def generate_deterministic_diagnosis(
         )
 
     if not rf.get("executed"):
-        uncertainty.append(rf.get("reason", "No ground-truth fault_label column available for supervised calibration."))
+        uncertainty.append(
+            rf.get("reason", "No ground-truth fault_label column available for supervised calibration.")
+        )
     if dq.get("interpolated_values_count", 0) > 0:
         uncertainty.append(
             f"{dq['interpolated_values_count']} missing/out-of-range value(s) were interpolated, which may slightly smooth sharp transient spikes."
@@ -296,7 +292,17 @@ def _parse_llm_json(raw_text: str) -> Dict[str, Any]:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
-    return json.loads(cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise
+        parsed = json.loads(cleaned[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response did not return a JSON object.")
+    return parsed
 
 
 def _call_ollama(url: str, model: str, prompt: str) -> Dict[str, Any]:
@@ -333,7 +339,7 @@ def _call_ollama(url: str, model: str, prompt: str) -> Dict[str, Any]:
 
 
 def _call_gemini(api_key: str, model_name: str, prompt: str) -> Dict[str, Any]:
-    import google.generativeai as genai
+    import google.generativeai as genai # type: ignore
 
     genai.configure(api_key=api_key)
     model = genai.GenerativeModel(
@@ -378,14 +384,40 @@ def generate_diagnosis(analysis: Dict[str, Any]) -> Dict[str, Any]:
         elif provider == "gemini":
             api_key = settings.get("gemini_api_key", "")
             if not api_key:
-                raise RuntimeError("Gemini API key is not configured in Settings or GEMINI_API_KEY env var.")
+                raise RuntimeError(
+                    "Gemini API key is not configured in Settings or GEMINI_API_KEY env var."
+                )
             parsed = _call_gemini(api_key, settings["gemini_model"], prompt)
             model_used = settings["gemini_model"]
         else:
             return generate_deterministic_diagnosis(analysis)
 
-        # Validate structure and ensure mandatory fields exist
         det = generate_deterministic_diagnosis(analysis)
+
+        root_causes = parsed.get("root_causes")
+        if not isinstance(root_causes, list) or not all(isinstance(x, dict) for x in root_causes):
+            root_causes = det["root_causes"]
+
+        observed_evidence = parsed.get("observed_evidence")
+        if not isinstance(observed_evidence, list) or not observed_evidence:
+            observed_evidence = det["observed_evidence"]
+
+        corrective_actions = parsed.get("corrective_actions")
+        if not isinstance(corrective_actions, list) or not all(
+            isinstance(x, dict) for x in corrective_actions
+        ):
+            corrective_actions = det["corrective_actions"]
+
+        conf = parsed.get("confidence_assessment")
+        if not isinstance(conf, dict) or not all(
+            k in conf for k in ("calibrated", "level", "explanation")
+        ):
+            conf = det["confidence_assessment"]
+
+        uncertainty_notes = parsed.get("uncertainty_notes")
+        if not isinstance(uncertainty_notes, list) or not uncertainty_notes:
+            uncertainty_notes = det["uncertainty_notes"]
+
         return {
             "provider": provider,
             "model": model_used,
@@ -394,11 +426,11 @@ def generate_diagnosis(analysis: Dict[str, Any]) -> Dict[str, Any]:
             "fallback_reason": None,
             "generated_at": utc_now_iso(),
             "executive_summary": str(parsed.get("executive_summary") or det["executive_summary"]),
-            "root_causes": parsed.get("root_causes") or det["root_causes"],
-            "observed_evidence": parsed.get("observed_evidence") or det["observed_evidence"],
-            "corrective_actions": parsed.get("corrective_actions") or det["corrective_actions"],
-            "confidence_assessment": parsed.get("confidence_assessment") or det["confidence_assessment"],
-            "uncertainty_notes": parsed.get("uncertainty_notes") or det["uncertainty_notes"],
+            "root_causes": root_causes,
+            "observed_evidence": [str(e) for e in observed_evidence],
+            "corrective_actions": corrective_actions,
+            "confidence_assessment": conf,
+            "uncertainty_notes": [str(u) for u in uncertainty_notes],
         }
     except Exception as exc:
         return generate_deterministic_diagnosis(
@@ -426,9 +458,17 @@ def test_ai_connection() -> Dict[str, Any]:
                 "models": models,
             }
         except Exception as exc:
-            return {"ok": False, "provider": "ollama", "message": f"Ollama unreachable at {settings['ollama_url']}: {exc}"}
+            return {
+                "ok": False,
+                "provider": "ollama",
+                "message": f"Ollama unreachable at {settings['ollama_url']}: {exc}",
+            }
     if provider == "gemini":
         if not settings.get("gemini_api_key"):
             return {"ok": False, "provider": "gemini", "message": "No Gemini API key configured."}
-        return {"ok": True, "provider": "gemini", "message": f"Gemini API key configured for model {settings['gemini_model']}."}
+        return {
+            "ok": True,
+            "provider": "gemini",
+            "message": f"Gemini API key configured for model {settings['gemini_model']}.",
+        }
     return {"ok": False, "provider": provider, "message": "Unknown AI provider."}

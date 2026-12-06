@@ -61,14 +61,6 @@ class TelemetryValidationError(Exception):
         self.details = details or {}
 
 
-def _safe_float(val: Any, default: float = 0.0) -> float:
-    try:
-        f = float(val)
-        return f if np.isfinite(f) else default
-    except (TypeError, ValueError):
-        return default
-
-
 def _classify_threshold(value: float, cfg: Dict[str, Any]) -> Optional[str]:
     if not np.isfinite(value):
         return None
@@ -97,7 +89,6 @@ def analyze_csv_bytes(
     if not raw_bytes:
         raise TelemetryValidationError("Uploaded CSV file is empty.")
 
-    # Decode securely without executing content
     try:
         text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -111,7 +102,6 @@ def analyze_csv_bytes(
     if df_raw.empty:
         raise TelemetryValidationError("CSV file contains headers or no readable telemetry rows.")
 
-    # Normalize column names
     original_cols = list(df_raw.columns)
     col_mapping = {c: str(c).strip().lower().replace(" ", "_") for c in original_cols}
     df_raw = df_raw.rename(columns=col_mapping)
@@ -133,23 +123,18 @@ def analyze_csv_bytes(
     raw_row_count = int(len(df_raw))
     exact_duplicate_rows = int(df_raw.duplicated().sum())
 
-    # Preserve full copy and audit missing/invalid values before any imputation
     df = df_raw.copy()
 
-    # Parse timestamps
     parsed_ts = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
     invalid_timestamp_count = int(parsed_ts.isna().sum())
     df["_ts"] = parsed_ts
 
-    # Fallback synthetic timestamps only for rows with unparseable timestamps? Better: flag and keep track
-    # If all timestamps fail, raise validation error
     if invalid_timestamp_count == raw_row_count:
         raise TelemetryValidationError(
             "All values in 'timestamp' column failed datetime parsing.",
             details={"invalid_timestamp_count": invalid_timestamp_count},
         )
 
-    # Numeric coercion and physical range checks
     missing_by_col: Dict[str, int] = {"timestamp": invalid_timestamp_count}
     invalid_by_sensor: Dict[str, int] = {}
     numeric_cols = SENSOR_COLUMNS + (["load_percentage"] if "load_percentage" in df.columns else [])
@@ -160,55 +145,54 @@ def analyze_csv_bytes(
         missing_by_col[col] = na_count
 
         lo, hi = PHYSICAL_BOUNDS[col]
-        out_of_bounds_mask = coerced.notna() & ((coerced < lo) | (coerced > hi) | (~np.isfinite(coerced)))
+        out_of_bounds_mask = coerced.notna() & (
+            (coerced < lo) | (coerced > hi) | (~np.isfinite(coerced))
+        )
         invalid_count = int(out_of_bounds_mask.sum())
         invalid_by_sensor[col] = invalid_count
 
-        # Store raw coerced value and null-out physically impossible values only in the cleaned numeric working column
         df[f"_{col}_raw"] = coerced
-        cleaned = coerced.mask(out_of_bounds_mask, np.nan)
-        df[col] = cleaned
+        df[col] = coerced.mask(out_of_bounds_mask, np.nan)
 
-    # Identify rows with invalid timestamp or any missing/invalid required sensor
     invalid_req_mask = df["_ts"].isna()
     for col in SENSOR_COLUMNS:
         invalid_req_mask = invalid_req_mask | df[col].isna()
     invalid_rows_count = int(invalid_req_mask.sum())
 
-    # Drop only rows where timestamp itself is unparseable (cannot place on time axis), after counting them
     df_valid_ts = df[df["_ts"].notna()].copy()
     duplicate_timestamps = int(df_valid_ts["_ts"].duplicated().sum())
 
-    # Sort chronologically (track if input was out of order)
     was_unsorted = not bool(df_valid_ts["_ts"].is_monotonic_increasing)
     df_valid_ts = df_valid_ts.sort_values("_ts").reset_index(drop=True)
 
-    # Exact row deduplication (only exact duplicates across timestamp+sensors; never silently discard different readings)
     dedup_subset = ["_ts"] + SENSOR_COLUMNS
     exact_sensor_dupes = int(df_valid_ts.duplicated(subset=dedup_subset).sum())
     if exact_sensor_dupes > 0:
         df_valid_ts = df_valid_ts.drop_duplicates(subset=dedup_subset, keep="first").reset_index(drop=True)
 
-    # Check if enough usable sensor points exist
     usable_rows = int(len(df_valid_ts))
     if usable_rows < 5:
         raise TelemetryValidationError(
             f"Insufficient valid telemetry rows after timestamp validation ({usable_rows} usable rows, minimum 5 required)."
         )
 
-    # Track rows that needed interpolation for ML without hiding missingness
     interpolated_points = int(df_valid_ts[SENSOR_COLUMNS].isna().sum().sum())
     df_ml = df_valid_ts[SENSOR_COLUMNS].interpolate(method="linear", limit_direction="both")
-    still_na = int(df_ml.isna().sum().sum())
-    if still_na > 0:
+    if int(df_ml.isna().sum().sum()) > 0:
         df_ml = df_ml.fillna(df_ml.median()).fillna(0.0)
 
-    # Update df_valid_ts sensor columns only for plotting/ML fallback while flagging imputed rows
     imputed_row_mask = df_valid_ts[SENSOR_COLUMNS].isna().any(axis=1)
     for col in SENSOR_COLUMNS:
         df_valid_ts[col] = df_ml[col]
 
-    # Determine robot_id
+    if "load_percentage" in df_valid_ts.columns and df_valid_ts["load_percentage"].notna().any():
+        df_valid_ts["load_percentage"] = (
+            df_valid_ts["load_percentage"]
+            .interpolate(method="linear", limit_direction="both")
+            .fillna(df_valid_ts["load_percentage"].median())
+            .fillna(0.0)
+        )
+
     detected_robot_id = robot_id_override or settings.get("robot_id", "RB-001")
     if "robot_id" in df_valid_ts.columns:
         non_empty_ids = df_valid_ts["robot_id"].dropna().astype(str).str.strip()
@@ -218,7 +202,6 @@ def analyze_csv_bytes(
 
     optional_present = [c for c in OPTIONAL_COLUMNS if c in df_raw.columns]
 
-    # Time span & sampling cadence
     ts_series = df_valid_ts["_ts"]
     duration_sec = float((ts_series.iloc[-1] - ts_series.iloc[0]).total_seconds())
     deltas = ts_series.diff().dt.total_seconds().dropna()
@@ -228,13 +211,19 @@ def analyze_csv_bytes(
     validation_notes: List[str] = []
     if exact_duplicate_rows > 0:
         validation_status = "VALID_WITH_WARNINGS"
-        validation_notes.append(f"{exact_duplicate_rows} exact duplicate row(s) detected ({exact_sensor_dupes} deduplicated).")
+        validation_notes.append(
+            f"{exact_duplicate_rows} exact duplicate row(s) detected ({exact_sensor_dupes} deduplicated)."
+        )
     if invalid_timestamp_count > 0:
         validation_status = "VALID_WITH_WARNINGS"
-        validation_notes.append(f"{invalid_timestamp_count} row(s) had unparseable timestamps and were excluded from time-series.")
+        validation_notes.append(
+            f"{invalid_timestamp_count} row(s) had unparseable timestamps and were excluded from time-series."
+        )
     if interpolated_points > 0:
         validation_status = "VALID_WITH_WARNINGS"
-        validation_notes.append(f"{interpolated_points} missing/out-of-range sensor reading(s) flagged and linearly interpolated for ML continuity.")
+        validation_notes.append(
+            f"{interpolated_points} missing/out-of-range sensor reading(s) flagged and linearly interpolated for ML continuity."
+        )
     if was_unsorted:
         validation_status = "VALID_WITH_WARNINGS"
         validation_notes.append("Input timestamps were not chronological and were sorted ascending.")
@@ -279,12 +268,20 @@ def analyze_live_buffer(
     thresholds_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if len(points) < 5:
-        raise TelemetryValidationError("At least 5 live telemetry readings are required for diagnostic analysis.")
+        raise TelemetryValidationError(
+            "At least 5 live telemetry readings are required for diagnostic analysis."
+        )
     df = pd.DataFrame(points)
     df["_ts"] = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
     df = df[df["_ts"].notna()].sort_values("_ts").reset_index(drop=True)
+    if len(df) < 5:
+        raise TelemetryValidationError(
+            "At least 5 valid live telemetry readings are required for diagnostic analysis."
+        )
     for col in SENSOR_COLUMNS:
         df[col] = pd.to_numeric(df[col], errors="coerce").ffill().bfill().fillna(0.0)
+    if "load_percentage" in df.columns:
+        df["load_percentage"] = pd.to_numeric(df["load_percentage"], errors="coerce").ffill().bfill().fillna(0.0)
 
     settings = get_raw_settings()
     thresholds = thresholds_override or settings.get("thresholds", DEFAULT_THRESHOLDS)
@@ -293,7 +290,9 @@ def analyze_live_buffer(
 
     data_quality = {
         "validation_status": "VALID",
-        "validation_notes": [f"Live telemetry buffer snapshot ({scenario}) with {len(df)} continuous samples."],
+        "validation_notes": [
+            f"Live telemetry buffer snapshot ({scenario}) with {len(df)} continuous samples."
+        ],
         "raw_rows": len(df),
         "analyzed_rows": len(df),
         "valid_complete_rows": len(df),
@@ -339,7 +338,6 @@ def _run_predictive_analysis(
     ts_iso = [t.isoformat() for t in df["_ts"]]
     t_seconds = (df["_ts"] - df["_ts"].iloc[0]).dt.total_seconds().to_numpy(dtype=float)
 
-    # 1. Statistical & Trend Analysis
     sensor_stats: Dict[str, Dict[str, Any]] = {}
     analyze_cols = list(SENSOR_COLUMNS)
     if "load_percentage" in df.columns and df["load_percentage"].notna().sum() >= 5:
@@ -357,17 +355,19 @@ def _run_predictive_analysis(
         q25, q75 = np.percentile(arr, [25, 75])
         iqr_v = float(q75 - q25)
 
-        # Linear trend over sample index & time
         x = np.arange(n, dtype=float)
         slope_per_sample = float(np.polyfit(x, arr, 1)[0]) if n >= 3 and np.std(x) > 0 else 0.0
         slope_per_100 = slope_per_sample * 100.0
         total_duration_min = max((t_seconds[-1] - t_seconds[0]) / 60.0, 1e-6)
-        slope_per_min = float(np.polyfit(t_seconds / 60.0, arr, 1)[0]) if t_seconds[-1] > t_seconds[0] and n >= 3 else 0.0
+        slope_per_min = (
+            float(np.polyfit(t_seconds / 60.0, arr, 1)[0])
+            if t_seconds[-1] > t_seconds[0] and n >= 3
+            else 0.0
+        )
 
         head_n = max(1, n // 5)
         drift = float(np.mean(arr[-head_n:]) - np.mean(arr[:head_n]))
 
-        # Classify trend relative to noise scale
         rel_change = abs(drift) / max(abs(mean_v), std_v, 1.0)
         if rel_change < 0.03 and abs(slope_per_100) < max(0.05 * max(std_v, 0.1), 0.01):
             trend_dir = "STABLE"
@@ -409,12 +409,13 @@ def _run_predictive_analysis(
             "duration_minutes": round(total_duration_min, 2),
         }
 
-    # 2. Isolation Forest Anomaly Detection
     feat_df = df[SENSOR_COLUMNS].copy()
     for col in SENSOR_COLUMNS:
         feat_df[f"{col}_diff"] = feat_df[col].diff().fillna(0.0)
         if n >= 10:
-            feat_df[f"{col}_roll_std"] = feat_df[col].rolling(window=min(5, n), min_periods=1).std().fillna(0.0)
+            feat_df[f"{col}_roll_std"] = (
+                feat_df[col].rolling(window=min(5, n), min_periods=1).std().fillna(0.0)
+            )
 
     iso_flags = np.zeros(n, dtype=bool)
     iso_scores = np.zeros(n, dtype=float)
@@ -428,12 +429,11 @@ def _run_predictive_analysis(
             random_state=42,
         )
         preds = iso.fit_predict(X_scaled)
-        raw_scores = -iso.decision_function(X_scaled)  # higher = more anomalous
-        iso_flags = preds == -1
+        raw_scores = -iso.decision_function(X_scaled)
         iso_scores = np.round(raw_scores, 4)
+        iso_flags = (preds == -1) & (iso_scores >= 0.08)
         iso_executed = True
 
-    # 3. Conditional Random Forest Classification (ONLY if validated labeled dataset exists)
     rf_summary: Dict[str, Any] = {
         "executed": False,
         "status": "SKIPPED",
@@ -456,7 +456,11 @@ def _run_predictive_analysis(
                     X_tr, X_te, y_tr, y_te = train_test_split(
                         X_rf, y_rf, test_size=0.3, random_state=42, stratify=y_rf
                     )
-                    rf = RandomForestClassifier(n_estimators=120, random_state=42)
+                    rf = RandomForestClassifier(
+                        n_estimators=120,
+                        class_weight="balanced",
+                        random_state=42,
+                    )
                     rf.fit(X_tr, y_tr)
                     y_pred = rf.predict(X_te)
                     acc = float(accuracy_score(y_te, y_pred))
@@ -485,7 +489,6 @@ def _run_predictive_analysis(
                 f"Skipped: insufficient labeled fault_label data ({len(labels)} labeled rows, {labels.nunique()} unique classes; requires >= 30 rows and >= 2 classes)."
             )
 
-    # 4. Per-row Anomaly Fusion & Abnormal Intervals
     point_anomalies: List[Dict[str, Any]] = []
     is_abnormal = np.zeros(n, dtype=bool)
     row_severities: List[str] = ["NOMINAL"] * n
@@ -506,7 +509,7 @@ def _run_predictive_analysis(
                     max_sev = "WARNING"
                 triggers.append(f"{col}:WARNING({val:.2f})")
 
-        if iso_flags[i] and iso_scores[i] > 0.0:
+        if iso_flags[i]:
             triggers.append(f"isolation_forest(score={iso_scores[i]:.3f})")
             if max_sev == "NOMINAL":
                 max_sev = "ANOMALY"
@@ -529,7 +532,6 @@ def _run_predictive_analysis(
                 }
             )
 
-    # Merge contiguous abnormal indices (bridge single-sample normal gaps) into abnormal intervals
     abnormal_intervals: List[Dict[str, Any]] = []
     abn_indices = np.where(is_abnormal)[0]
     if len(abn_indices) > 0:
@@ -544,8 +546,13 @@ def _run_predictive_analysis(
             s_i, e_i = g[0], g[-1]
             sub = df.iloc[s_i : e_i + 1]
             sev_order = {"NOMINAL": 0, "ANOMALY": 1, "WARNING": 2, "CRITICAL": 3}
-            max_sev = max((row_severities[k] for k in range(s_i, e_i + 1)), key=lambda s: sev_order.get(s, 0))
-            trig_set = sorted({t.split("(")[0] for k in range(s_i, e_i + 1) for t in row_triggers[k]})
+            max_sev = max(
+                (row_severities[k] for k in range(s_i, e_i + 1)),
+                key=lambda s: sev_order.get(s, 0),
+            )
+            trig_set = sorted(
+                {t.split("(")[0] for k in range(s_i, e_i + 1) for t in row_triggers[k]}
+            )
             dur = float((df["_ts"].iloc[e_i] - df["_ts"].iloc[s_i]).total_seconds())
             abnormal_intervals.append(
                 {
@@ -565,7 +572,6 @@ def _run_predictive_analysis(
                 }
             )
 
-    # 5. Affected Components
     affected_components: List[Dict[str, Any]] = []
     for col in SENSOR_COLUMNS:
         st = sensor_stats[col]
@@ -588,7 +594,7 @@ def _run_predictive_analysis(
                 "status": comp_status,
                 "warning_count": warn_cnt,
                 "critical_count": crit_cnt,
-                "peak_value": st["max"] if col != "rpm" else st["max"],
+                "peak_value": st["max"],
                 "min_value": st["min"],
                 "mean_value": st["mean"],
                 "unit": st["unit"],
@@ -596,7 +602,6 @@ def _run_predictive_analysis(
             }
         )
 
-    # 6. Health Score (0-100) & Risk Classification
     abnormal_count = int(is_abnormal.sum())
     crit_points = sum(1 for s in row_severities if s == "CRITICAL")
     warn_points = sum(1 for s in row_severities if s == "WARNING")
@@ -606,10 +611,8 @@ def _run_predictive_analysis(
     warn_rate = warn_points / n
     iso_rate = iso_only_points / n
 
-    # Peak severity penalty so even a short intense spike is reflected
     peak_penalty = 0.0
     for col in SENSOR_COLUMNS:
-        cfg = thresholds.get(col, {})
         st = sensor_stats[col]
         if st["critical_breaches"] > 0:
             peak_penalty += 8.0
@@ -653,7 +656,6 @@ def _run_predictive_analysis(
         "thresholds_applied": thresholds,
     }
 
-    # Prepare telemetry series for interactive Plotly charts (preserve all points up to 1800, or smart downsample keeping all anomalies)
     if n <= 1800:
         plot_indices = list(range(n))
     else:
@@ -664,6 +666,7 @@ def _run_predictive_analysis(
         sampled.add(n - 1)
         plot_indices = sorted(sampled)
 
+    has_load = "load_percentage" in df.columns and df["load_percentage"].notna().any()
     telemetry_series = {
         "timestamps": [ts_iso[i] for i in plot_indices],
         "temperature": [round(float(df["temperature"].iloc[i]), 2) for i in plot_indices],
@@ -672,7 +675,7 @@ def _run_predictive_analysis(
         "current": [round(float(df["current"].iloc[i]), 2) for i in plot_indices],
         "load_percentage": (
             [round(float(df["load_percentage"].iloc[i]), 1) for i in plot_indices]
-            if "load_percentage" in df.columns
+            if has_load
             else None
         ),
         "severity": [row_severities[i] for i in plot_indices],
@@ -682,7 +685,9 @@ def _run_predictive_analysis(
         "original_count": n,
     }
 
-    analysis_id = f"ANL-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+    analysis_id = (
+        f"ANL-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+    )
 
     return {
         "id": analysis_id,
@@ -698,7 +703,7 @@ def _run_predictive_analysis(
         "operating_status": operating_status,
         "data_quality": data_quality,
         "sensor_stats": sensor_stats,
-        "anomalies": point_anomalies[:300],  # cap stored raw list for payload agility while keeping all intervals
+        "anomalies": point_anomalies[:300],
         "abnormal_intervals": abnormal_intervals,
         "affected_components": affected_components,
         "ml_summary": ml_summary,

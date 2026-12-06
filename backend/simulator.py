@@ -18,11 +18,6 @@ SCENARIO_LABELS = {
 
 
 class RobotSimulator:
-    """
-    Deterministic industrial robot telemetry simulator with gradual fault progression.
-    Produces repeatable 1Hz telemetry for RB-001 across 4 primary sensors.
-    """
-
     def __init__(self, max_points: int = 180) -> None:
         self._lock = threading.Lock()
         self.max_points = max_points
@@ -35,6 +30,7 @@ class RobotSimulator:
         self.anomaly_timeline: Deque[Dict[str, Any]] = deque(maxlen=80)
         self.active_incident_id: Optional[str] = None
         self.active_incident_start: Optional[str] = None
+        self.active_incident_severity: str = "WARNING"
         self.min_incident_health: float = 100.0
         self.peak_incident_metrics: Dict[str, float] = {
             "temperature": 0.0,
@@ -46,7 +42,6 @@ class RobotSimulator:
         self._seed_initial_baseline()
 
     def _seed_initial_baseline(self) -> None:
-        """Seed 30 nominal points so charts have an immediate clean baseline before Start."""
         self.history.clear()
         self.anomaly_timeline.clear()
         self.tick_count = 0
@@ -54,6 +49,7 @@ class RobotSimulator:
         self.scenario = "nominal"
         self.active_incident_id = None
         self.active_incident_start = None
+        self.active_incident_severity = "WARNING"
         self.min_incident_health = 100.0
         self.peak_incident_metrics = {
             "temperature": 0.0,
@@ -62,16 +58,30 @@ class RobotSimulator:
             "current": 0.0,
         }
         self._last_status = "STANDBY"
+        settings = get_raw_settings()
+        thresholds = settings.get("thresholds", DEFAULT_THRESHOLDS)
         base_time = datetime.now(timezone.utc) - timedelta(seconds=30)
         for i in range(30):
             ts = base_time + timedelta(seconds=i)
-            pt = self._compute_point(tick=i, scenario="nominal", fault_ticks=0, ts=ts)
+            pt = self._compute_point(
+                tick=i,
+                scenario="nominal",
+                fault_ticks=0,
+                ts=ts,
+                thresholds=thresholds,
+            )
             self.history.append(pt)
         self.tick_count = 30
         self.sim_clock = datetime.now(timezone.utc)
 
-    def _compute_point(self, tick: int, scenario: str, fault_ticks: int, ts: datetime) -> Dict[str, Any]:
-        # Deterministic smooth baseline oscillations (zero random variance -> repeatable demos)
+    def _compute_point(
+        self,
+        tick: int,
+        scenario: str,
+        fault_ticks: int,
+        ts: datetime,
+        thresholds: Dict[str, Any],
+    ) -> Dict[str, Any]:
         wave_a = math.sin(tick * 0.23)
         wave_b = math.cos(tick * 0.41)
         wave_c = math.sin(tick * 0.77)
@@ -82,12 +92,10 @@ class RobotSimulator:
         current = 12.3 + 0.35 * wave_a + 0.18 * wave_b
         load_pct = 58.0 + 2.1 * wave_a
 
-        # Gradual deterministic fault ramps over ~35 ticks
         ramp = min(1.0, fault_ticks / 35.0)
-        smooth = ramp * ramp * (3.0 - 2.0 * ramp)  # smoothstep S-curve
+        smooth = ramp * ramp * (3.0 - 2.0 * ramp)
 
         if scenario == "bearing_failure":
-            # Stage 1: Vibration harmonic growth + high-freq chatter, Stage 2: friction heating & current drag
             harmonic = (0.85 + 0.45 * abs(math.sin(tick * 1.45))) * smooth
             vib += 6.1 * harmonic
             temp += 14.5 * max(0.0, (ramp - 0.15) / 0.85) + 0.5 * wave_c
@@ -95,14 +103,12 @@ class RobotSimulator:
             rpm -= 125.0 * smooth
             load_pct += 11.0 * smooth
         elif scenario == "overheating":
-            # Gradual servo thermal runaway with thermal derating on RPM and slight current rise
             temp += 39.5 * smooth + 0.7 * wave_a
             current += 3.8 * max(0.0, (ramp - 0.3) / 0.7)
             vib += 0.9 * max(0.0, (ramp - 0.35) / 0.65)
             rpm -= 160.0 * max(0.0, (ramp - 0.45) / 0.55)
             load_pct += 8.0 * smooth
         elif scenario == "excessive_load":
-            # Heavy mechanical load surge: current spikes, RPM sags, temperature & vibration climb steadily
             load_pct += 39.0 * smooth
             current += 16.5 * smooth + 0.8 * abs(math.sin(tick * 0.9)) * smooth
             rpm -= 680.0 * smooth + 18.0 * wave_c * smooth
@@ -115,8 +121,6 @@ class RobotSimulator:
         current = round(max(0.5, current), 2)
         load_pct = round(min(100.0, max(5.0, load_pct)), 1)
 
-        settings = get_raw_settings()
-        thresholds = settings.get("thresholds", DEFAULT_THRESHOLDS)
         warnings, severity, health = self._evaluate_point(temp, vib, rpm, current, thresholds)
 
         return {
@@ -144,7 +148,7 @@ class RobotSimulator:
     ) -> tuple[List[Dict[str, str]], str, float]:
         warnings: List[Dict[str, str]] = []
         penalty = 0.0
-        sev_rank = 0  # 0=NOMINAL, 1=WARNING, 2=CRITICAL
+        sev_rank = 0
 
         vals = {
             "temperature": (temp, "Motor Temperature", "°C"),
@@ -207,6 +211,10 @@ class RobotSimulator:
 
     def step(self) -> Dict[str, Any]:
         with self._lock:
+            settings = get_raw_settings()
+            thresholds = settings.get("thresholds", DEFAULT_THRESHOLDS)
+            robot_id = settings.get("robot_id", "RB-001")
+
             self.tick_count += 1
             if self.scenario != "nominal":
                 self.fault_ticks += 1
@@ -216,32 +224,20 @@ class RobotSimulator:
                 scenario=self.scenario,
                 fault_ticks=self.fault_ticks,
                 ts=self.sim_clock,
+                thresholds=thresholds,
             )
             self.history.append(pt)
-            self._record_events_locked(pt)
-            return self._snapshot_locked()
+            self._record_events_locked(pt, robot_id=robot_id)
+            return self._snapshot_locked(robot_id=robot_id, thresholds=thresholds)
 
-    def _record_events_locked(self, pt: Dict[str, Any]) -> None:
-        settings = get_raw_settings()
-        robot_id = settings.get("robot_id", "RB-001")
+    def _record_events_locked(self, pt: Dict[str, Any], robot_id: str) -> None:
         sev = pt["severity"]
 
         if sev != "NOMINAL":
-            if sev != self._last_status or len(self.anomaly_timeline) == 0:
+            if sev != self._last_status or len(self.anomaly_timeline) == 0 or self.tick_count % 6 == 0:
                 self.anomaly_timeline.appendleft(
                     {
-                        "id": f"EVT-{self.tick_count}",
-                        "timestamp": pt["timestamp"],
-                        "severity": sev,
-                        "scenario": SCENARIO_LABELS.get(self.scenario, self.scenario),
-                        "health_score": pt["health_score"],
-                        "message": "; ".join(w["message"] for w in pt["warnings"]),
-                    }
-                )
-            elif self.tick_count % 6 == 0:
-                self.anomaly_timeline.appendleft(
-                    {
-                        "id": f"EVT-{self.tick_count}",
+                        "id": f"EVT-{self.tick_count}-{uuid.uuid4().hex[:4]}",
                         "timestamp": pt["timestamp"],
                         "severity": sev,
                         "scenario": SCENARIO_LABELS.get(self.scenario, self.scenario),
@@ -251,8 +247,11 @@ class RobotSimulator:
                 )
 
             if self.active_incident_id is None:
-                self.active_incident_id = f"INC-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+                self.active_incident_id = (
+                    f"INC-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
+                )
                 self.active_incident_start = pt["timestamp"]
+                self.active_incident_severity = sev
                 self.min_incident_health = pt["health_score"]
                 self.peak_incident_metrics = {
                     "temperature": pt["temperature"],
@@ -261,22 +260,32 @@ class RobotSimulator:
                     "current": pt["current"],
                 }
             else:
+                if sev == "CRITICAL":
+                    self.active_incident_severity = "CRITICAL"
                 self.min_incident_health = min(self.min_incident_health, pt["health_score"])
-                self.peak_incident_metrics["temperature"] = max(self.peak_incident_metrics["temperature"], pt["temperature"])
-                self.peak_incident_metrics["vibration"] = max(self.peak_incident_metrics["vibration"], pt["vibration"])
-                self.peak_incident_metrics["rpm_min"] = min(self.peak_incident_metrics["rpm_min"], pt["rpm"])
-                self.peak_incident_metrics["current"] = max(self.peak_incident_metrics["current"], pt["current"])
+                self.peak_incident_metrics["temperature"] = max(
+                    self.peak_incident_metrics["temperature"], pt["temperature"]
+                )
+                self.peak_incident_metrics["vibration"] = max(
+                    self.peak_incident_metrics["vibration"], pt["vibration"]
+                )
+                self.peak_incident_metrics["rpm_min"] = min(
+                    self.peak_incident_metrics["rpm_min"], pt["rpm"]
+                )
+                self.peak_incident_metrics["current"] = max(
+                    self.peak_incident_metrics["current"], pt["current"]
+                )
 
             save_live_incident(
                 {
                     "id": self.active_incident_id,
                     "robot_id": robot_id,
                     "scenario": SCENARIO_LABELS.get(self.scenario, self.scenario),
-                    "severity": sev,
+                    "severity": self.active_incident_severity,
                     "start_time": self.active_incident_start or pt["timestamp"],
                     "end_time": pt["timestamp"],
                     "min_health_score": self.min_incident_health,
-                    "peak_metrics": self.peak_incident_metrics,
+                    "peak_metrics": dict(self.peak_incident_metrics),
                     "summary": (
                         f"Peak Temp {self.peak_incident_metrics['temperature']:.1f}°C, "
                         f"Vib {self.peak_incident_metrics['vibration']:.2f} mm/s, "
@@ -290,7 +299,7 @@ class RobotSimulator:
             if self._last_status in ("WARNING", "CRITICAL"):
                 self.anomaly_timeline.appendleft(
                     {
-                        "id": f"EVT-{self.tick_count}",
+                        "id": f"EVT-{self.tick_count}-{uuid.uuid4().hex[:4]}",
                         "timestamp": pt["timestamp"],
                         "severity": "NOMINAL",
                         "scenario": SCENARIO_LABELS.get(self.scenario, self.scenario),
@@ -322,7 +331,7 @@ class RobotSimulator:
                     self.running = True
                     self.anomaly_timeline.appendleft(
                         {
-                            "id": f"EVT-INJ-{self.tick_count}",
+                            "id": f"EVT-INJ-{self.tick_count}-{uuid.uuid4().hex[:4]}",
                             "timestamp": utc_now_iso(),
                             "severity": "INFO",
                             "scenario": SCENARIO_LABELS[chosen],
@@ -340,12 +349,19 @@ class RobotSimulator:
         with self._lock:
             return list(self.history)
 
-    def _snapshot_locked(self) -> Dict[str, Any]:
-        settings = get_raw_settings()
-        robot_id = settings.get("robot_id", "RB-001")
-        thresholds = settings.get("thresholds", DEFAULT_THRESHOLDS)
+    def _snapshot_locked(
+        self,
+        robot_id: Optional[str] = None,
+        thresholds: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if robot_id is None or thresholds is None:
+            settings = get_raw_settings()
+            robot_id = robot_id or settings.get("robot_id", "RB-001")
+            thresholds = thresholds or settings.get("thresholds", DEFAULT_THRESHOLDS)
         latest = self.history[-1]
-        machine_status = latest["severity"] if self.running or latest["severity"] != "NOMINAL" else "STANDBY"
+        machine_status = (
+            latest["severity"] if self.running or latest["severity"] != "NOMINAL" else "STANDBY"
+        )
 
         return {
             "robot_id": robot_id,

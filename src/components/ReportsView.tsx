@@ -30,83 +30,83 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ refreshToken }) => {
   }, [refreshToken]);
 
   return (
-    <div className="space-y-4">
-      <div className="hud-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-1">
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#00D9FF]">
-            MODULE RPT-05 // ENGINEERING PDF REPORT ARCHIVE
-          </div>
-          <h1 className="font-display text-xl font-bold tracking-wide text-white">
-            MAINTENANCE REPORTS
+          <h1 className="text-lg font-semibold text-white tracking-tight">
+            Maintenance Reports
           </h1>
+          <p className="text-xs text-[#8B95A5] mt-0.5">
+            Archive of exported PDF diagnostic and telemetry reports
+          </p>
         </div>
         <button
           onClick={() => void loadReports()}
-          className="px-3 py-1.5 border border-[#283B4E] bg-[#18232D] hover:border-[#00D9FF] text-[#E6EDF5] font-mono text-xs flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-md border border-[#2C3240] bg-[#191C23] hover:bg-[#20242E] hover:border-[#3A4150] text-[#E4E7EC] text-xs font-medium flex items-center gap-1.5 transition-colors"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>REFRESH ARCHIVE</span>
+          <RefreshCw className={`w-3.5 h-3.5 text-[#8B95A5] ${loading ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
         </button>
       </div>
 
       {errorMsg && (
-        <div className="p-3 border border-[#FF4545]/60 bg-[#FF4545]/10 text-[#FCA5A5] font-mono text-xs">
+        <div className="px-3.5 py-2.5 rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5] text-xs">
           {errorMsg}
         </div>
       )}
 
       <div className="hud-panel p-4 overflow-x-auto">
         <div className="flex items-center gap-2 mb-3">
-          <FileText className="w-4 h-4 text-[#00D9FF]" />
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-white">
-            Generated Engineering PDF Reports ({reports.length})
+          <FileText className="w-4 h-4 text-[#38BDF8]" />
+          <span className="text-xs font-semibold text-white">
+            Generated PDF Reports ({reports.length})
           </span>
         </div>
 
         {reports.length === 0 ? (
-          <div className="py-12 text-center border border-dashed border-[#223242] font-mono text-xs text-[#6B8096]">
+          <div className="py-12 text-center rounded-md border border-dashed border-[#242832] text-xs text-[#647082]">
             No PDF maintenance reports generated yet. Generate one from File Intelligence or Live Monitoring.
           </div>
         ) : (
           <table className="w-full text-left font-mono text-xs border-collapse">
             <thead>
-              <tr className="border-b border-[#223242] text-[#6B8096] text-[10px]">
-                <th className="py-2 pr-3">REPORT ID</th>
-                <th className="py-2 px-2">TITLE</th>
-                <th className="py-2 px-2">UNIT</th>
-                <th className="py-2 px-2">SOURCE</th>
-                <th className="py-2 px-2">HEALTH</th>
-                <th className="py-2 px-2">RISK</th>
-                <th className="py-2 px-2">GENERATED UTC</th>
-                <th className="py-2 pl-2 text-right">DOWNLOAD</th>
+              <tr className="border-b border-[#242832] text-[#647082] text-[10px]">
+                <th className="py-2 pr-3 font-medium">REPORT ID</th>
+                <th className="py-2 px-2 font-medium">TITLE</th>
+                <th className="py-2 px-2 font-medium">UNIT</th>
+                <th className="py-2 px-2 font-medium">SOURCE</th>
+                <th className="py-2 px-2 font-medium">HEALTH</th>
+                <th className="py-2 px-2 font-medium">RISK</th>
+                <th className="py-2 px-2 font-medium">GENERATED UTC</th>
+                <th className="py-2 pl-2 text-right font-medium">DOWNLOAD</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1A2633]">
+            <tbody className="divide-y divide-[#20242D]">
               {reports.map((r) => (
-                <tr key={r.id} className="hover:bg-[#18232D]/50">
-                  <td className="py-2.5 pr-3 text-[#00D9FF]">{r.id}</td>
-                  <td className="py-2.5 px-2 text-white">{r.title}</td>
-                  <td className="py-2.5 px-2 text-[#B8C7D6]">{r.robot_id}</td>
-                  <td className="py-2.5 px-2 uppercase text-[#8FA4B8]">{r.source_type}</td>
+                <tr key={r.id} className="hover:bg-[#191C23]">
+                  <td className="py-2.5 pr-3 text-[#38BDF8]">{r.id}</td>
+                  <td className="py-2.5 px-2 text-white font-sans font-medium">{r.title}</td>
+                  <td className="py-2.5 px-2 text-[#94A0B2]">{r.robot_id}</td>
+                  <td className="py-2.5 px-2 uppercase text-[#8B95A5]">{r.source_type}</td>
                   <td className="py-2.5 px-2 text-white font-semibold tabular-nums">
                     {r.health_score.toFixed(1)}%
                   </td>
                   <td className="py-2.5 px-2">
                     <span
-                      className={`px-2 py-0.5 border text-[10px] font-bold ${
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
                         r.risk_classification === 'CRITICAL'
-                          ? 'border-[#FF4545]/60 text-[#FF4545] bg-[#FF4545]/10'
+                          ? 'border-[#EF4444]/40 text-[#EF4444] bg-[#EF4444]/10'
                           : r.risk_classification === 'HIGH'
-                            ? 'border-[#FFB020]/60 text-[#FFB020] bg-[#FFB020]/10'
+                            ? 'border-[#F59E0B]/40 text-[#F59E0B] bg-[#F59E0B]/10'
                             : r.risk_classification === 'MODERATE'
-                              ? 'border-[#00D9FF]/60 text-[#00D9FF] bg-[#00D9FF]/10'
-                              : 'border-[#39FF88]/50 text-[#39FF88] bg-[#39FF88]/10'
+                              ? 'border-[#38BDF8]/40 text-[#38BDF8] bg-[#38BDF8]/10'
+                              : 'border-[#22C55E]/40 text-[#22C55E] bg-[#22C55E]/10'
                       }`}
                     >
                       {r.risk_classification}
                     </span>
                   </td>
-                  <td className="py-2.5 px-2 text-[#8FA4B8] whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-[#8B95A5] whitespace-nowrap">
                     {r.created_at.slice(0, 19).replace('T', ' ')}Z
                   </td>
                   <td className="py-2.5 pl-2 text-right">
@@ -114,9 +114,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ refreshToken }) => {
                       onClick={() =>
                         triggerFileDownload(`/api/reports/${encodeURIComponent(r.id)}/download`, r.filename)
                       }
-                      className="px-3 py-1 border border-[#00D9FF] bg-[#00D9FF]/15 hover:bg-[#00D9FF]/25 text-white text-[11px] inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1 rounded border border-[#38BDF8]/40 bg-[#38BDF8]/10 hover:bg-[#38BDF8]/20 text-[#38BDF8] text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
-                      <Download className="w-3.5 h-3.5 text-[#39FF88]" />
+                      <Download className="w-3.5 h-3.5" />
                       <span>PDF</span>
                     </button>
                   </td>
