@@ -8,29 +8,29 @@ export default {
   theme: {
     extend: {
       colors: {
-        graphite: '#090D12',
-        steel: '#111820',
-        panel: '#18232D',
-        borderline: '#223242',
+        graphite: '#0C0D10',
+        steel: '#13151A',
+        panel: '#1A1D24',
+        borderline: '#272B35',
         cyan: {
-          industrial: '#00D9FF',
+          industrial: '#38BDF8',
         },
         robo: {
-          green: '#39FF88',
-          amber: '#FFB020',
-          red: '#FF4545',
+          green: '#22C55E',
+          amber: '#F59E0B',
+          red: '#EF4444',
         },
       },
       fontFamily: {
         sans: ['IBM Plex Sans', 'system-ui', 'sans-serif'],
-        display: ['Rajdhani', 'IBM Plex Sans', 'sans-serif'],
+        display: ['IBM Plex Sans', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
       },
       boxShadow: {
-        'hud-cyan': '0 0 18px -4px rgba(0, 217, 255, 0.25)',
-        'hud-green': '0 0 18px -4px rgba(57, 255, 136, 0.25)',
-        'hud-amber': '0 0 18px -4px rgba(255, 176, 32, 0.28)',
-        'hud-red': '0 0 20px -4px rgba(255, 69, 69, 0.35)',
+        'hud-cyan': '0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(56, 189, 248, 0.25)',
+        'hud-green': '0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(34, 197, 94, 0.25)',
+        'hud-amber': '0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(245, 158, 11, 0.28)',
+        'hud-red': '0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(239, 68, 68, 0.35)',
       },
     },
   },

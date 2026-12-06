@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_DIR = Path(os.getenv("ROBOSENTINEL_DATA_DIR", str(Path(__file__).resolve().parent / "data"))).expanduser()
+DATA_DIR = Path(
+    os.getenv("ROBOSENTINEL_DATA_DIR", str(Path(__file__).resolve().parent / "data"))
+).expanduser()
 REPORTS_DIR = DATA_DIR / "reports"
 DB_PATH = DATA_DIR / "robosentinel.db"
 
@@ -66,6 +70,7 @@ def ensure_dirs() -> None:
 
 
 _DB_INITIALIZED = False
+_INIT_LOCK = threading.Lock()
 
 
 @contextmanager
@@ -74,115 +79,123 @@ def get_conn(auto_init: bool = True):
     if auto_init and not _DB_INITIALIZED:
         init_db()
     ensure_dirs()
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+    conn = sqlite3.connect(str(DB_PATH), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
     try:
         yield conn
         conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
 
 def init_db() -> None:
     global _DB_INITIALIZED
-    ensure_dirs()
-    with get_conn(auto_init=False) as conn:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS analyses (
-                id TEXT PRIMARY KEY,
-                source_type TEXT NOT NULL,
-                robot_id TEXT NOT NULL,
-                filename TEXT,
-                file_size_bytes INTEGER DEFAULT 0,
-                created_at TEXT NOT NULL,
-                total_readings INTEGER NOT NULL,
-                abnormal_readings INTEGER NOT NULL,
-                health_score REAL NOT NULL,
-                risk_classification TEXT NOT NULL,
-                operating_status TEXT NOT NULL,
-                data_quality_json TEXT NOT NULL,
-                sensor_stats_json TEXT NOT NULL,
-                anomalies_json TEXT NOT NULL,
-                abnormal_intervals_json TEXT NOT NULL,
-                affected_components_json TEXT NOT NULL,
-                ml_summary_json TEXT NOT NULL,
-                ai_diagnosis_json TEXT NOT NULL,
-                telemetry_series_json TEXT NOT NULL
-            )
-            """
-        )
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS live_incidents (
-                id TEXT PRIMARY KEY,
-                robot_id TEXT NOT NULL,
-                scenario TEXT NOT NULL,
-                severity TEXT NOT NULL,
-                start_time TEXT NOT NULL,
-                end_time TEXT,
-                min_health_score REAL NOT NULL,
-                peak_metrics_json TEXT NOT NULL,
-                summary TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS reports (
-                id TEXT PRIMARY KEY,
-                analysis_id TEXT,
-                source_type TEXT NOT NULL,
-                robot_id TEXT NOT NULL,
-                title TEXT NOT NULL,
-                health_score REAL NOT NULL,
-                risk_classification TEXT NOT NULL,
-                filename TEXT NOT NULL,
-                file_path TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-
-        defaults = {
-            "robot_id": "RB-001",
-            "ai_provider": "deterministic",
-            "ollama_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-            "ollama_model": os.getenv("OLLAMA_MODEL", "llama3.1"),
-            "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.0-flash"),
-            "gemini_api_key": "",
-            "thresholds": json.dumps(DEFAULT_THRESHOLDS),
-        }
-        now = utc_now_iso()
-        for k, v in defaults.items():
+    with _INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        ensure_dirs()
+        with get_conn(auto_init=False) as conn:
+            cur = conn.cursor()
             cur.execute(
-                "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                (k, v, now),
+                """
+                CREATE TABLE IF NOT EXISTS analyses (
+                    id TEXT PRIMARY KEY,
+                    source_type TEXT NOT NULL,
+                    robot_id TEXT NOT NULL,
+                    filename TEXT,
+                    file_size_bytes INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    total_readings INTEGER NOT NULL,
+                    abnormal_readings INTEGER NOT NULL,
+                    health_score REAL NOT NULL,
+                    risk_classification TEXT NOT NULL,
+                    operating_status TEXT NOT NULL,
+                    data_quality_json TEXT NOT NULL,
+                    sensor_stats_json TEXT NOT NULL,
+                    anomalies_json TEXT NOT NULL,
+                    abnormal_intervals_json TEXT NOT NULL,
+                    affected_components_json TEXT NOT NULL,
+                    ml_summary_json TEXT NOT NULL,
+                    ai_diagnosis_json TEXT NOT NULL,
+                    telemetry_series_json TEXT NOT NULL
+                )
+                """
             )
-    _DB_INITIALIZED = True
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS live_incidents (
+                    id TEXT PRIMARY KEY,
+                    robot_id TEXT NOT NULL,
+                    scenario TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT,
+                    min_health_score REAL NOT NULL,
+                    peak_metrics_json TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reports (
+                    id TEXT PRIMARY KEY,
+                    analysis_id TEXT,
+                    source_type TEXT NOT NULL,
+                    robot_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    health_score REAL NOT NULL,
+                    risk_classification TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+
+            defaults = {
+                "robot_id": "RB-001",
+                "ai_provider": "deterministic",
+                "ollama_url": os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+                "ollama_model": os.getenv("OLLAMA_MODEL", "llama3.1"),
+                "gemini_model": os.getenv("GEMINI_MODEL", "gemini-2.0-flash"),
+                "gemini_api_key": "",
+                "thresholds": json.dumps(DEFAULT_THRESHOLDS),
+            }
+            now = utc_now_iso()
+            for k, v in defaults.items():
+                cur.execute(
+                    "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (k, v, now),
+                )
+        _DB_INITIALIZED = True
 
 
 def get_raw_settings() -> Dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
     data = {row["key"]: row["value"] for row in rows}
-    thresholds = DEFAULT_THRESHOLDS
+    thresholds = copy.deepcopy(DEFAULT_THRESHOLDS)
     if "thresholds" in data:
         try:
             thresholds = json.loads(data["thresholds"])
         except json.JSONDecodeError:
-            thresholds = DEFAULT_THRESHOLDS
+            thresholds = copy.deepcopy(DEFAULT_THRESHOLDS)
 
     env_gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     stored_gemini_key = data.get("gemini_api_key", "").strip()
@@ -227,7 +240,6 @@ def update_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
                 )
         if "gemini_api_key" in payload and payload["gemini_api_key"] is not None:
             key_val = str(payload["gemini_api_key"]).strip()
-            # Empty string clears stored key only if clear_gemini_key is set, otherwise ignore blank input
             if key_val or payload.get("clear_gemini_key"):
                 conn.execute(
                     "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
@@ -235,7 +247,12 @@ def update_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
                     ("gemini_api_key", key_val, now),
                 )
         if "thresholds" in payload and isinstance(payload["thresholds"], dict):
-            current = get_raw_settings()["thresholds"]
+            row = conn.execute("SELECT value FROM settings WHERE key = 'thresholds'").fetchone()
+            try:
+                current = json.loads(row["value"]) if row else copy.deepcopy(DEFAULT_THRESHOLDS)
+            except json.JSONDecodeError:
+                current = copy.deepcopy(DEFAULT_THRESHOLDS)
+
             for sensor, cfg in payload["thresholds"].items():
                 if sensor in current and isinstance(cfg, dict):
                     merged = dict(current[sensor])
@@ -449,7 +466,11 @@ def get_overview_summary() -> Dict[str, Any]:
             "SELECT * FROM analyses ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
 
-    latest_analysis = _deserialize_analysis_row(latest_analysis_row, include_series=False) if latest_analysis_row else None
+    latest_analysis = (
+        _deserialize_analysis_row(latest_analysis_row, include_series=False)
+        if latest_analysis_row
+        else None
+    )
     recent_incidents = list_live_incidents(limit=8)
     recent_analyses = list_analyses(limit=8)
     recent_reports = list_reports(limit=6)
@@ -460,7 +481,7 @@ def get_overview_summary() -> Dict[str, Any]:
             {
                 "id": a["id"],
                 "kind": "analysis",
-                "title": f"{'CSV Telemetry' if a['source_type']=='csv' else 'Live Snapshot'}: {a.get('filename') or a['robot_id']}",
+                "title": f"{'CSV Telemetry' if a['source_type'] == 'csv' else 'Live Snapshot'}: {a.get('filename') or a['robot_id']}",
                 "detail": f"Health {a['health_score']:.1f}/100 • {a['abnormal_readings']} anomalies • {a['risk_classification']} risk",
                 "severity": a["risk_classification"],
                 "timestamp": a["created_at"],

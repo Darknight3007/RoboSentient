@@ -49,7 +49,6 @@ export function App() {
     void refreshOverviewAndSettings();
   }, [refreshOverviewAndSettings]);
 
-  // Refresh overview counters whenever switching back to Overview
   useEffect(() => {
     if (activeTab === 'overview') {
       void apiClient
@@ -90,7 +89,7 @@ export function App() {
       : overview?.latest_analysis?.operating_status || liveState?.machine_status || 'STANDBY';
 
   return (
-    <div className="min-h-screen bg-blueprint-grid text-[#E6EDF5] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#0C0D10] text-[#E4E7EC] flex flex-col md:flex-row">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -109,10 +108,12 @@ export function App() {
           onNavigateAlerts={() => setActiveTab('live-monitoring')}
         />
 
-        <main className="flex-1 p-4 md:p-5 overflow-y-auto">
+        <main className="flex-1 p-4 md:p-6 overflow-y-auto">
           {!backendOnline && !overviewLoading && (
-            <div className="mb-4 p-3 border border-[#FF4545]/60 bg-[#FF4545]/10 text-[#FCA5A5] font-mono text-xs">
-              BACKEND TELEMETRY API UNREACHABLE — Start the Python FastAPI server (`npm run api` or `python -m uvicorn backend.main:app --port 8000`).
+            <div className="mb-4 px-3.5 py-2.5 rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5] font-mono text-xs">
+              Backend API unreachable. Start the FastAPI server with{' '}
+              <span className="text-white">npm run api</span> or{' '}
+              <span className="text-white">python -m uvicorn backend.main:app --port 8000</span>.
             </div>
           )}
 
